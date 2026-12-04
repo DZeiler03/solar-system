@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Solar System</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #00010a;
+      color: #e8eefc;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      overflow: hidden;
+      touch-action: none;
+    }
+    canvas { display: block; touch-action: none; }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      pointer-events: none;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+    }
+    #hud h1 {
+      margin: 0 0 4px;
+      font-size: 1.35rem;
+      font-weight: 650;
+      letter-spacing: 0.01em;
+    }
+    #hud p {
+      margin: 0;
+      max-width: 36rem;
+      font-size: 0.9rem;
+      line-height: 1.35;
+      opacity: 0.82;
+    }
+    #card {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      width: min(22rem, calc(100vw - 32px));
+      padding: 14px 40px 14px 16px;
+      border: 1px solid rgba(232, 238, 252, 0.18);
+      border-radius: 14px;
+      background: rgba(6, 10, 24, 0.82);
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(8px);
+    }
+    #card[hidden] { display: none; }
+    #card h2 {
+      margin: 0 0 6px;
+      font-size: 1.15rem;
+    }
+    #card p {
+      margin: 0;
+      font-size: 0.92rem;
+      line-height: 1.4;
+      opacity: 0.92;
+    }
+    #close {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 32px;
+      height: 32px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: inherit;
+      font-size: 1.3rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    #close:hover, #close:focus-visible { background: rgba(255, 255, 255, 0.08); }
+    #fallback {
+      display: none;
+      position: fixed;
+      inset: 0;
+      padding: 24px;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    @media (max-width: 640px) {
+      #hud { top: 10px; left: 12px; right: 12px; }
+      #hud h1 { font-size: 1.05rem; }
+      #hud p { font-size: 0.78rem; }
+      #card { left: 10px; bottom: 10px; padding: 12px 36px 12px 12px; }
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <h1>Solar System</h1>
+    <p>Distances are compressed. Moon counts are the real ones, and Pluto is included. Tap a planet to follow it around its orbit. Tap empty space to step back. Drag to look around, and scroll or pinch to zoom.</p>
+  </div>
+  <aside id="card" hidden>
+    <button type="button" id="close" aria-label="Close">×</button>
+    <h2 id="card-title"></h2>
+    <p id="card-fact"></p>
+  </aside>
+  <div id="fallback"></div>
+  <script>
+    setTimeout(() => {
+      if (document.body.dataset.ready !== "1") {
+        const fallback = document.getElementById("fallback");
+        fallback.style.display = "flex";
+        fallback.textContent = "The 3D view did not start. Open this page through a local server, with a network connection so Three.js can load.";
+      }
+    }, 8000);
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // Known moons, from Wikipedia's List of natural satellites (late 2026):
+    // Mercury 0, Venus 0, Earth 1, Mars 2, Jupiter 115, Saturn 293, Uranus 29, Neptune 16, Pluto 5.
+    const MOON_COUNTS = { Mercury: 0, Venus: 0, Earth: 1, Mars: 2, Jupiter: 115, Saturn: 293, Uranus: 29, Neptune: 16, Pluto: 5 };
+    const PLANETS = [
+      { name: "Mercury", size: 0.4, orbit: 8,  color: 0xb5b5b5, speed: 0.80, spin: 0.50, tilt: 0.03, fact: "Mercury is the smallest planet and has no moons. A year there lasts about 88 Earth days." },
+      { name: "Venus",   size: 0.9, orbit: 12, color: 0xf0e2a0, speed: 0.55, spin: -0.18, tilt: 0.09, fact: "Venus is the hottest planet, it spins backwards, and it has no moons." },
+      { name: "Earth",   size: 1.0, orbit: 17, color: 0xffffff, speed: 0.40, spin: 1.00, tilt: 0.41, fact: "Earth is the only world known to host life. It has one moon." },
+      { name: "Mars",    size: 0.5, orbit: 22, color: 0xc1440e, speed: 0.32, spin: 0.95, tilt: 0.44, fact: "Mars looks red because iron oxide covers its surface. It has two moons, Phobos and Deimos." },
+      { name: "Jupiter", size: 4.0, orbit: 33, color: 0xffffff, speed: 0.16, spin: 1.80, tilt: 0.05, fact: "Jupiter is the largest planet. It has 115 known moons, including Io, Europa, Ganymede, and Callisto." },
+      { name: "Saturn",  size: 3.5, orbit: 49, color: 0xffffff, speed: 0.11, spin: 1.60, tilt: 0.47, fact: "Saturn’s rings are mostly ice. It has 293 known moons, more than any other planet." },
+      { name: "Uranus",  size: 1.8, orbit: 63, color: 0xffffff, speed: 0.08, spin: 0.90, tilt: Math.PI / 2, fact: "Uranus spins on its side. It has 29 known moons." },
+      { name: "Neptune", size: 1.7, orbit: 73, color: 0x2c4de0, speed: 0.06, spin: 1.00, tilt: 0.49, fact: "Neptune has the fastest winds in the Solar System and 16 known moons." },
+      { name: "Pluto",   size: 0.42, orbit: 83, orbitTilt: 0.28, color: 0xe4d0bc, speed: 0.045, spin: 0.45, tilt: 0.22, fact: "Pluto is a dwarf planet with five moons. Charon is so large that the two orbit a point outside Pluto." }
+    ];
+    const NAMED_MOONS = {
+      Earth: [
+        { name: "Moon", radius: 3.05, size: 0.27, speed: 1.15, color: 0xd0d0d6, fact: "The Moon is Earth's only natural satellite." }
+      ],
+      Mars: [
+        { name: "Phobos", radius: 0.95, size: 0.12, speed: 2.3, color: 0x9a7b63, fact: "Phobos is the inner and larger of Mars's two moons." },
+        { name: "Deimos", radius: 1.35, size: 0.09, speed: 1.15, color: 0xb5a090, fact: "Deimos is the smaller, outer moon of Mars." }
+      ],
+      Jupiter: [
+        { name: "Io", radius: 4.85, size: 0.32, speed: 1.7, color: 0xe6c86a, fact: "Io is the most volcanic body in the Solar System." },
+        { name: "Europa", radius: 5.45, size: 0.28, speed: 1.25, color: 0xe7e2d4, fact: "Europa has a smooth ice shell over a deep ocean." },
+        { name: "Ganymede", radius: 6.15, size: 0.42, speed: 0.9, color: 0xb1977c, fact: "Ganymede is the largest moon in the Solar System, bigger than Mercury." },
+        { name: "Callisto", radius: 6.9, size: 0.38, speed: 0.65, color: 0x6f655c, fact: "Callisto is an ancient, heavily cratered ice moon." }
+      ],
+      Saturn: [
+        { name: "Mimas", radius: 7.05, size: 0.16, speed: 1.55, color: 0xd5d0c6, fact: "Mimas orbits just outside Saturn's main rings." },
+        { name: "Enceladus", radius: 7.4, size: 0.18, speed: 1.3, color: 0xf2f4f6, fact: "Enceladus sprays ice from a hidden ocean through cracks at its south pole." },
+        { name: "Tethys", radius: 7.75, size: 0.2, speed: 1.12, color: 0xe4e6ea, fact: "Tethys is a bright ice moon of Saturn." },
+        { name: "Dione", radius: 8.15, size: 0.22, speed: 0.95, color: 0xddd8d0, fact: "Dione is an icy moon with wispy cliffs of exposed ice." },
+        { name: "Rhea", radius: 8.55, size: 0.26, speed: 0.8, color: 0xc8c4bc, fact: "Rhea is Saturn's second-largest moon." },
+        { name: "Titan", radius: 9.05, size: 0.46, speed: 0.62, color: 0xd7a24a, fact: "Titan is Saturn's largest moon, with a thick atmosphere and lakes of liquid methane." },
+        { name: "Iapetus", radius: 9.55, size: 0.24, speed: 0.38, color: 0x8a8074, fact: "Iapetus is half bright ice and half dark dust." }
+      ],
+      Uranus: [
+        { name: "Miranda", radius: 2.5, size: 0.14, speed: 1.55, color: 0xc9d4d6, fact: "Miranda is a small Uranian moon with cliffs and patchwork terrain." },
+        { name: "Ariel", radius: 2.9, size: 0.18, speed: 1.25, color: 0xd5e0e2, fact: "Ariel is a bright ice moon of Uranus." },
+        { name: "Umbriel", radius: 3.25, size: 0.18, speed: 1.05, color: 0x8e9a9c, fact: "Umbriel is the darkest of Uranus's large moons." },
+        { name: "Titania", radius: 3.65, size: 0.24, speed: 0.85, color: 0xdfe7e8, fact: "Titania is Uranus's largest moon." },
+        { name: "Oberon", radius: 4.05, size: 0.22, speed: 0.68, color: 0xb7c2c4, fact: "Oberon is the outermost of Uranus's five large moons." }
+      ],
+      Neptune: [
+        { name: "Triton", radius: 2.65, size: 0.32, speed: -0.95, incl: 0.4, color: 0xd2c6c0, fact: "Triton is Neptune's largest moon. It orbits backwards, a sign that Neptune captured it." }
+      ],
+      Pluto: [
+        { name: "Charon", radius: 0.82, size: 0.17, speed: 1.35, color: 0xb7b0aa, fact: "Charon is more than half Pluto's diameter, so the two orbit a balance point outside Pluto." },
+        { name: "Styx", radius: 1.1, size: 0.05, speed: 1.05, color: 0x9a938c, fact: "Styx is the innermost of Pluto's four small moons." },
+        { name: "Nix", radius: 1.28, size: 0.06, speed: 0.85, color: 0xa8a29c, fact: "Nix is a small, irregular moon of Pluto." },
+        { name: "Kerberos", radius: 1.46, size: 0.05, speed: 0.7, color: 0x8e8882, fact: "Kerberos is a small double-lobed moon of Pluto." },
+        { name: "Hydra", radius: 1.68, size: 0.07, speed: 0.52, color: 0xb0aaa4, fact: "Hydra is the outermost of Pluto's known moons." }
+      ]
+    };
+    const SWARM = {
+      Jupiter: [5.1, 7.3],
+      Saturn: [7.2, 8.5],
+      Uranus: [2.7, 4.3],
+      Neptune: [3.15, 4.15]
+    };
+
+    const card = document.getElementById("card");
+    const cardTitle = document.getElementById("card-title");
+    const cardFact = document.getElementById("card-fact");
+    const pickables = [];
+    const bodies = [];
+    let selected = null;
+
+    function canvasTexture(draw) {
+      const canvas = document.createElement("canvas");
+      draw(canvas);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    }
+
+    function earthTexture() {
+      return canvasTexture((canvas) => {
+        canvas.width = 256;
+        canvas.height = 128;
+        const g = canvas.getContext("2d");
+        g.fillStyle = "#1d4e9c";
+        g.fillRect(0, 0, 256, 128);
+        g.fillStyle = "#e8f4ff";
+        g.fillRect(0, 0, 256, 8);
+        g.fillRect(0, 120, 256, 8);
+        g.fillStyle = "#2f8f4e";
+        for (const [x, y, rx, ry] of [[40, 48, 30, 18], [100, 40, 26, 16], [150, 62, 34, 18], [210, 44, 24, 16], [70, 88, 20, 12], [180, 96, 22, 12]]) {
+          g.beginPath();
+          g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+          g.fill();
+        }
+      });
+    }
+
+    function jupiterTexture() {
+      return canvasTexture((canvas) => {
+        canvas.width = 256;
+        canvas.height = 128;
+        const g = canvas.getContext("2d");
+        const bands = ["#c48a4a", "#f0d2b0", "#a86b3c", "#e0b07a", "#8d5a32", "#f3ddc0", "#b8733a", "#d7a06a", "#6e4428", "#e8c48a"];
+        const bandHeight = canvas.height / bands.length;
+        bands.forEach((color, index) => {
+          g.fillStyle = color;
+          g.fillRect(0, index * bandHeight, canvas.width, bandHeight + 1);
+        });
+        g.fillStyle = "#b84a3a";
+        g.beginPath();
+        g.ellipse(168, 80, 22, 12, 0, 0, Math.PI * 2);
+        g.fill();
+      });
+    }
+
+    function bandTexture(base, stripe) {
+      return canvasTexture((canvas) => {
+        canvas.width = 256;
+        canvas.height = 128;
+        const g = canvas.getContext("2d");
+        g.fillStyle = base;
+        g.fillRect(0, 0, 256, 128);
+        g.fillStyle = stripe;
+        g.fillRect(0, 52, 256, 24);
+        g.globalAlpha = 0.55;
+        g.fillRect(0, 20, 256, 10);
+        g.fillRect(0, 96, 256, 8);
+      });
+    }
+
+    function glowTexture() {
+      return canvasTexture((canvas) => {
+        canvas.width = 256;
+        canvas.height = 256;
+        const g = canvas.getContext("2d");
+        const gradient = g.createRadialGradient(128, 128, 8, 128, 128, 128);
+        gradient.addColorStop(0, "rgba(255, 250, 230, 1)");
+        gradient.addColorStop(0.18, "rgba(255, 196, 80, 0.7)");
+        gradient.addColorStop(0.42, "rgba(255, 120, 20, 0.18)");
+        gradient.addColorStop(1, "rgba(255, 80, 0, 0)");
+        g.fillStyle = gradient;
+        g.fillRect(0, 0, 256, 256);
+      });
+    }
+
+    function showBody(info) {
+      card.hidden = false;
+      cardTitle.textContent = info.name;
+      cardFact.textContent = info.fact;
+      if (selected && selected.material.emissive) selected.material.emissive.setHex(0x000000);
+      selected = info.mesh && info.mesh.material.emissive ? info.mesh : null;
+      if (selected) selected.material.emissive.setHex(0x223044);
+    }
+
+    function hidePlanet() {
+      card.hidden = true;
+      if (selected && selected.material.emissive) selected.material.emissive.setHex(0x000000);
+      selected = null;
+    }
+
+    function main() {
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x00010a);
+
+      const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2000);
+      camera.position.set(0, 32, 84);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setClearColor(0x00010a);
+      document.body.prepend(renderer.domElement);
+
+      scene.add(new THREE.AmbientLight(0x8ea0c8, 0.46));
+      const sunLight = new THREE.PointLight(0xfff2cc, 980, 0, 2);
+      scene.add(sunLight);
+
+      const sun = new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 48, 32),
+        new THREE.MeshBasicMaterial({ color: 0xffd56a })
+      );
+      sun.name = "Sun";
+      scene.add(sun);
+
+      const corona = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false
+      }));
+      corona.scale.set(13, 13, 1);
+      corona.name = "Corona";
+      scene.add(corona);
+
+      const starPositions = new Float32Array(1200 * 3);
+      const starColors = new Float32Array(1200 * 3);
+      for (let i = 0; i < 1200; i += 1) {
+        const radius = 520 + Math.random() * 240;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+        starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+        starPositions[i * 3 + 2] = radius * Math.cos(phi);
+        const tint = Math.random();
+        const color = tint > 0.92 ? new THREE.Color(0xb9d4ff) : tint > 0.84 ? new THREE.Color(0xffe2c2) : new THREE.Color(0xffffff);
+        starColors[i * 3] = color.r;
+        starColors[i * 3 + 1] = color.g;
+        starColors[i * 3 + 2] = color.b;
+      }
+      const starGeometry = new THREE.BufferGeometry();
+      starGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+      starGeometry.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
+      scene.add(new THREE.Points(starGeometry, new THREE.PointsMaterial({
+        size: 2.4,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        sizeAttenuation: true
+      })));
+
+      function unit(n) {
+        const x = Math.sin(n * 12.9898) * 43758.5453;
+        return x - Math.floor(x);
+      }
+      const dummy = new THREE.Object3D();
+      const moonGeometry = new THREE.SphereGeometry(1, 16, 12);
+      const swarmGeometry = new THREE.SphereGeometry(1, 6, 4);
+      const swarmMaterial = new THREE.MeshBasicMaterial({ color: 0xd5d8e2 });
+      let systemRadius = 8;
+      const anchors = {};
+      function placeSwarm(mesh, items) {
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          const along = Math.sin(item.angle);
+          const across = Math.cos(item.angle);
+          dummy.position.set(
+            item.radius * across,
+            item.radius * along * Math.sin(item.incl),
+            -item.radius * along * Math.cos(item.incl)
+          );
+          dummy.scale.setScalar(item.size);
+          dummy.rotation.set(0, 0, 0);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // Pivot yaw is the only orbit motion. Three.js rotation.y sends a child
+      // on local +X to (r cos θ, 0, −r sin θ): counter-clockwise seen from +Y.
+      // The orbit line uses that same mapping, so the ring and the planet match.
+      // Pluto's orbit is the same circle, tipped by rotation.x on a parent group.
+      for (const [index, data] of PLANETS.entries()) {
+        const segments = data.size >= 1.7 ? 48 : 32;
+        let map = null;
+        if (data.name === "Earth") map = earthTexture();
+        if (data.name === "Jupiter") map = jupiterTexture();
+        if (data.name === "Saturn") map = bandTexture("#e6d3a1", "#c4a56a");
+        if (data.name === "Uranus") map = bandTexture("#7de0e6", "#d8fbff");
+        const material = new THREE.MeshStandardMaterial({
+          color: map ? 0xffffff : data.color,
+          map,
+          roughness: 0.82,
+          metalness: 0.04,
+          emissive: data.name === "Pluto" ? 0x5a4636 : 0x000000,
+          emissiveIntensity: data.name === "Pluto" ? 0.55 : 1
+        });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(data.size, segments, segments), material);
+        mesh.name = data.name;
+        mesh.userData.planet = data;
+        data.mesh = mesh;
+
+        const holder = new THREE.Group();
+        holder.position.set(data.orbit, 0, 0);
+        holder.rotation.z = data.tilt;
+        holder.add(mesh);
+
+        if (data.name === "Saturn") {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(4.2, 6.5, 80),
+            new THREE.MeshBasicMaterial({
+              color: 0xe4d2a4,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.88
+            })
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.userData.planet = data;
+          holder.add(ring);
+          pickables.push(ring);
+        }
+
+        const orbitTilt = data.orbitTilt || 0;
+        const incline = new THREE.Group();
+        incline.rotation.x = orbitTilt;
+        const pivot = new THREE.Group();
+        pivot.name = data.name + " orbit";
+        pivot.rotation.y = (index / PLANETS.length) * Math.PI * 1.7;
+        incline.add(pivot);
+        pivot.add(holder);
+        scene.add(incline);
+
+        const orbitPoints = [];
+        for (let step = 0; step < 160; step += 1) {
+          const phi = (step / 160) * Math.PI * 2;
+          const flatZ = -data.orbit * Math.sin(phi);
+          orbitPoints.push(data.orbit * Math.cos(phi), -flatZ * Math.sin(orbitTilt), flatZ * Math.cos(orbitTilt));
+        }
+        const orbitGeometry = new THREE.BufferGeometry();
+        orbitGeometry.setAttribute("position", new THREE.Float32BufferAttribute(orbitPoints, 3));
+        scene.add(new THREE.LineLoop(orbitGeometry, new THREE.LineBasicMaterial({
+          color: data.name === "Earth" ? 0x6aa2ff : data.color,
+          transparent: true,
+          opacity: 0.38
+        })));
+
+        pickables.push(mesh);
+        const moonMotion = [];
+        const namedGeo = moonGeometry;
+        for (const moon of NAMED_MOONS[data.name] || []) {
+          const plane = new THREE.Group();
+          plane.rotation.z = moon.incl || 0;
+          const moonPivot = new THREE.Group();
+          moonPivot.rotation.y = moonMotion.length * 0.9 + 0.4;
+          const moonMesh = new THREE.Mesh(namedGeo, new THREE.MeshStandardMaterial({
+            color: moon.color,
+            roughness: 0.9,
+            metalness: 0.02,
+            emissive: 0x000000
+          }));
+          moonMesh.scale.setScalar(moon.size);
+          moonMesh.position.set(moon.radius, 0, 0);
+          moonMesh.name = moon.name;
+          moonMesh.userData.moon = { name: moon.name, fact: moon.fact, mesh: moonMesh };
+          if (moon.name === "Moon") anchors.moon = { mesh: moonMesh, radius: moon.size };
+          moonPivot.add(moonMesh);
+          plane.add(moonPivot);
+          holder.add(plane);
+          pickables.push(moonMesh);
+          moonMotion.push({ pivot: moonPivot, speed: moon.speed });
+        }
+        const span = SWARM[data.name];
+        const namedCount = (NAMED_MOONS[data.name] || []).length;
+        const swarmCount = (MOON_COUNTS[data.name] || 0) - namedCount;
+        let swarm = null;
+        if (span && swarmCount > 0) {
+          const cloud = new THREE.InstancedMesh(swarmGeometry, swarmMaterial, swarmCount);
+          cloud.userData.swarm = {
+            name: data.name + " moon",
+            fact: "One of " + data.name + "'s " + MOON_COUNTS[data.name] + " known moons. Most are only a few kilometres across, and their sizes are enlarged here so the real count is visible."
+          };
+          const items = [];
+          for (let i = 0; i < swarmCount; i += 1) {
+            const u = unit(i * 17 + data.name.length * 100);
+            const v = unit(i * 29 + 4);
+            const w = unit(i * 53 + 11);
+            items.push({
+              radius: span[0] + (span[1] - span[0]) * u,
+              size: 0.07 + v * 0.08,
+              speed: (0.4 + w * 0.85) * (i % 3 === 0 ? -1 : 1),
+              angle: v * Math.PI * 2,
+              incl: (w - 0.5) * 1.5
+            });
+          }
+          cloud.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          holder.add(cloud);
+          pickables.push(cloud);
+          swarm = { mesh: cloud, items };
+          placeSwarm(cloud, items);
+        }
+        const halo = Math.max(
+          data.size,
+          ...(NAMED_MOONS[data.name] || []).map((moon) => moon.radius + moon.size),
+          span ? span[1] : 0
+        );
+        systemRadius = Math.max(systemRadius, data.orbit + halo);
+        bodies.push({ data, pivot, mesh, moonMotion, swarm });
+        if (data.name === "Earth" || data.name === "Mars") anchors[data.name.toLowerCase()] = { mesh, radius: data.size };
+      }
+
+      // Lengths follow the real vehicles approximately: shuttle orbiter ~37 m,
+      // heavy rocket ~110 m (about 3×), Voyager body and dish much smaller.
+      // All three are enlarged by the same factor so they stay visible next to Earth.
+      const craftScratch = {
+        a: new THREE.Vector3(),
+        b: new THREE.Vector3(),
+        nose: new THREE.Vector3(),
+        up: new THREE.Vector3(),
+        right: new THREE.Vector3(),
+        u: new THREE.Vector3(),
+        v: new THREE.Vector3(),
+        basis: new THREE.Matrix4()
+      };
+      function craftMaterial(color, emissive) {
+        return new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.4,
+          metalness: 0.22,
+          emissive: emissive || 0x000000
+        });
+      }
+      function tagCraft(group, info) {
+        group.traverse((obj) => {
+          if (obj.isMesh && !obj.userData.flame) {
+            obj.userData.craft = info;
+            if (!info.mesh) info.mesh = obj;
+            pickables.push(obj);
+          }
+        });
+        scene.add(group);
+      }
+      function buildShuttle() {
+        const group = new THREE.Group();
+        group.name = "Space Shuttle";
+        const white = craftMaterial(0xf4f5f7);
+        const belly = craftMaterial(0x2c3138);
+        const glass = craftMaterial(0x1c3348, 0x102030);
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.1, 10), white);
+        body.rotation.z = Math.PI / 2;
+        body.position.x = -0.01;
+        group.add(body);
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.045, 10), white);
+        nose.rotation.z = -Math.PI / 2;
+        nose.position.x = 0.062;
+        group.add(nose);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.006, 0.15), white);
+        wing.position.set(-0.02, -0.004, 0);
+        group.add(wing);
+        const shield = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.004, 0.05), belly);
+        shield.position.set(-0.015, -0.012, 0);
+        group.add(shield);
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.045, 0.006), white);
+        tail.position.set(-0.055, 0.02, 0);
+        group.add(tail);
+        const windowPane = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.008, 0.02), glass);
+        windowPane.position.set(0.03, 0.012, 0);
+        group.add(windowPane);
+        return group;
+      }
+      function buildRocket() {
+        const group = new THREE.Group();
+        group.name = "Rocket";
+        const white = craftMaterial(0xf7f7f5);
+        const band = craftMaterial(0x1e2430);
+        const copper = craftMaterial(0xb87333, 0x3a2010);
+        const stage = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.3, 14), white);
+        stage.rotation.z = Math.PI / 2;
+        stage.position.x = -0.04;
+        group.add(stage);
+        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.03, 14), band);
+        stripe.rotation.z = Math.PI / 2;
+        stripe.position.x = 0.02;
+        group.add(stripe);
+        const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.1, 12), white);
+        upper.rotation.z = Math.PI / 2;
+        upper.position.x = 0.15;
+        group.add(upper);
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.08, 12), white);
+        nose.rotation.z = -Math.PI / 2;
+        nose.position.x = 0.24;
+        group.add(nose);
+        for (let fin = 0; fin < 4; fin += 1) {
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.008), band);
+          plate.position.set(-0.16, 0, 0);
+          plate.rotateX((fin * Math.PI) / 2);
+          plate.translateY(0.05);
+          group.add(plate);
+        }
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.012, 0.03, 10), copper);
+        bell.rotation.z = Math.PI / 2;
+        bell.position.x = -0.2;
+        group.add(bell);
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.018, 0.07, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9 })
+        );
+        flame.rotation.z = Math.PI / 2;
+        flame.position.x = -0.25;
+        flame.userData.flame = true;
+        group.add(flame);
+        group.userData.flame = flame;
+        return group;
+      }
+      function buildVoyager(name) {
+        const group = new THREE.Group();
+        group.name = name;
+        const gold = craftMaterial(0xd4b06a, 0x3a2c10);
+        const bodyMat = craftMaterial(0xe4e6ea);
+        const boomMat = craftMaterial(0x9aa3ab);
+        const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.005, 16), gold);
+        dish.rotation.z = Math.PI / 2;
+        dish.position.x = -0.02;
+        group.add(dish);
+        const bus = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.014, 0.014), bodyMat);
+        group.add(bus);
+        const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.045, 6), boomMat);
+        boom.rotation.z = Math.PI / 2;
+        boom.position.x = 0.03;
+        group.add(boom);
+        const rtg = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.006, 0.006), boomMat);
+        rtg.position.set(0.004, 0, 0.016);
+        group.add(rtg);
+        return group;
+      }
+      function randomPoint(out, reach) {
+        const z = Math.random() * 2 - 1;
+        const turn = Math.random() * Math.PI * 2;
+        const ring = Math.sqrt(Math.max(0, 1 - z * z));
+        out.set(ring * Math.cos(turn), z, ring * Math.sin(turn)).multiplyScalar(reach);
+      }
+      function anchorPoint(key, offset, target) {
+        anchors[key].mesh.getWorldPosition(target);
+        target.add(offset);
+      }
+      function aimNose(object, direction) {
+        craftScratch.nose.copy(direction);
+        if (craftScratch.nose.lengthSq() < 1e-10) return;
+        craftScratch.nose.normalize();
+        craftScratch.up.set(0, 1, 0);
+        if (Math.abs(craftScratch.nose.dot(craftScratch.up)) > 0.95) craftScratch.up.set(0, 0, 1);
+        craftScratch.right.crossVectors(craftScratch.nose, craftScratch.up).normalize();
+        craftScratch.up.crossVectors(craftScratch.right, craftScratch.nose).normalize();
+        craftScratch.basis.makeBasis(craftScratch.nose, craftScratch.up, craftScratch.right);
+        object.quaternion.setFromRotationMatrix(craftScratch.basis);
+      }
+      const crafts = [];
+      function addTraveler(group, spec) {
+        const info = { name: spec.name, fact: spec.fact, mesh: null };
+        tagCraft(group, info);
+        const craft = {
+          group,
+          info,
+          flame: group.userData.flame || null,
+          route: spec.route,
+          random: spec.random,
+          speed: spec.speed,
+          bulge: spec.bulge,
+          clearance: spec.clearance,
+          angle: spec.angle,
+          leg: 0,
+          from: spec.route[0],
+          to: spec.route[1],
+          t: 0,
+          duration: 1,
+          dwell: 0,
+          bulgeNow: spec.bulge,
+          span: spec.span,
+          sameBody: false,
+          bend: new THREE.Vector3(0, 1, 0),
+          offsetA: new THREE.Vector3(),
+          offsetB: new THREE.Vector3(),
+          pos: new THREE.Vector3()
+        };
+        startLeg(craft);
+        craft.t = spec.start;
+        crafts.push(craft);
+      }
+      function startLeg(craft, keepDeparture) {
+        const from = craft.route[craft.leg % craft.route.length];
+        let nextIndex = (craft.leg + 1) % craft.route.length;
+        if (craft.random && Math.random() < 0.28) nextIndex = craft.leg % craft.route.length;
+        const to = craft.route[nextIndex];
+        craft.leg = nextIndex;
+        craft.from = from;
+        craft.to = to;
+        const reachA = anchors[from].radius + craft.clearance;
+        const reachB = anchors[to].radius + craft.clearance;
+        anchors[from].mesh.getWorldPosition(craftScratch.a);
+        anchors[to].mesh.getWorldPosition(craftScratch.b);
+        craftScratch.nose.subVectors(craftScratch.b, craftScratch.a);
+        const gapLen = craftScratch.nose.length();
+        craft.sameBody = from === to || gapLen < 0.05;
+        if (craft.random) {
+          const yaw = Math.random() * Math.PI * 2;
+          craft.bend.set(Math.cos(yaw) * 0.55, 0.8, Math.sin(yaw) * 0.55);
+        } else {
+          craft.bend.set(Math.sin(craft.angle) * 0.5, 0.9, Math.cos(craft.angle) * 0.5);
+        }
+        if (!craft.sameBody) {
+          craftScratch.nose.multiplyScalar(1 / gapLen);
+          craft.bend.addScaledVector(craftScratch.nose, -craft.bend.dot(craftScratch.nose));
+        }
+        if (keepDeparture) {
+          craft.bend.copy(craft.offsetA);
+          if (!craft.sameBody) craft.bend.addScaledVector(craftScratch.nose, -craft.bend.dot(craftScratch.nose));
+        }
+        if (craft.bend.lengthSq() < 1e-8) craft.bend.set(0, 1, 0);
+        craft.bend.normalize();
+        if (craft.sameBody) {
+          if (!keepDeparture) randomPoint(craft.offsetA, reachA);
+          randomPoint(craft.offsetB, reachB);
+          if (craft.offsetA.dot(craft.offsetB) < 0.2 * reachA * reachB) {
+            craft.offsetB.copy(craft.bend).multiplyScalar(reachB);
+          }
+          craft.bulgeNow = 0;
+        } else {
+          if (!keepDeparture) craft.offsetA.copy(craft.bend).multiplyScalar(reachA);
+          craft.offsetB.copy(craft.bend).multiplyScalar(reachB);
+          craft.bulgeNow = Math.max(craft.bulge, craft.span);
+          if (craft.random) craft.bulgeNow *= 0.7 + Math.random() * 0.6;
+          if (gapLen > 4) craft.bulgeNow = Math.max(craft.bulge, Math.min(craft.bulgeNow, gapLen * 0.15));
+        }
+        anchorPoint(from, craft.offsetA, craftScratch.a);
+        anchorPoint(to, craft.offsetB, craftScratch.b);
+        const hop = craftScratch.a.distanceTo(craftScratch.b) + craft.bulgeNow;
+        craft.duration = Math.max(hop, 0.35) / craft.speed;
+        craft.t = 0;
+      }
+      function updateCraft(craft, dt) {
+        if (craft.dwell > 0) {
+          craft.dwell -= dt;
+          anchorPoint(craft.to, craft.offsetB, craft.pos);
+          craft.group.position.copy(craft.pos);
+          if (craft.flame) craft.flame.visible = false;
+          if (craft.dwell <= 0) {
+            craft.offsetA.copy(craft.offsetB);
+            startLeg(craft, true);
+          }
+          return;
+        }
+        craft.t += dt / craft.duration;
+        if (craft.t >= 1) {
+          craft.t = 1;
+          craft.dwell = craft.random ? 0.4 + Math.random() * 1.5 : 0.3;
+        }
+        const glide = craft.t * craft.t * (3 - 2 * craft.t);
+        if (craft.sameBody) {
+          const reach = craft.offsetA.length();
+          craftScratch.u.copy(craft.offsetA).multiplyScalar(1 / Math.max(reach, 1e-6));
+          craftScratch.v.copy(craft.offsetB).normalize();
+          const cos = Math.max(-1, Math.min(1, craftScratch.u.dot(craftScratch.v)));
+          const theta = Math.acos(cos);
+          const sine = Math.sin(theta);
+          anchors[craft.from].mesh.getWorldPosition(craftScratch.a);
+          if (sine < 1e-4) {
+            craft.pos.copy(craftScratch.a).addScaledVector(craftScratch.u, reach);
+            craftScratch.nose.crossVectors(craftScratch.u, craft.bend);
+            if (craftScratch.nose.lengthSq() < 1e-8) craftScratch.nose.set(1, 0, 0);
+          } else {
+            const p = Math.sin((1 - glide) * theta) / sine;
+            const q = Math.sin(glide * theta) / sine;
+            craftScratch.b.copy(craftScratch.u).multiplyScalar(p).addScaledVector(craftScratch.v, q);
+            craft.pos.copy(craftScratch.a).addScaledVector(craftScratch.b, reach);
+            const tp = -Math.cos((1 - glide) * theta) * theta / sine;
+            const tq = Math.cos(glide * theta) * theta / sine;
+            craftScratch.nose.copy(craftScratch.u).multiplyScalar(tp).addScaledVector(craftScratch.v, tq);
+          }
+        } else {
+          anchorPoint(craft.from, craft.offsetA, craftScratch.a);
+          anchorPoint(craft.to, craft.offsetB, craftScratch.b);
+          craft.pos.lerpVectors(craftScratch.a, craftScratch.b, glide);
+          const along = Math.sin(Math.PI * glide) * craft.bulgeNow;
+          craft.pos.addScaledVector(craft.bend, along);
+          craftScratch.nose.subVectors(craftScratch.b, craftScratch.a);
+          craftScratch.nose.addScaledVector(craft.bend, Math.PI * Math.cos(Math.PI * glide) * craft.bulgeNow);
+        }
+        aimNose(craft.group, craftScratch.nose);
+        craft.group.position.copy(craft.pos);
+        if (craft.flame) craft.flame.visible = craft.t < 1;
+      }
+      addTraveler(buildShuttle(), {
+        name: "Space Shuttle",
+        fact: "The shuttle flies a random path between Earth and the Moon. Next to Earth it is still enlarged, and the rocket is about three times as long, close to a Saturn V beside the orbiter.",
+        route: ["earth", "moon"],
+        random: true,
+        speed: 0.85,
+        bulge: 0.55,
+        span: 0.18,
+        clearance: 0.32,
+        angle: 0,
+        start: 0.2
+      });
+      addTraveler(buildRocket(), {
+        name: "Rocket",
+        fact: "A heavy rocket, about three times as long as the shuttle. It climbs from Earth to the Moon on a high arc. Real vehicles are far smaller than this; the enlargement is the same for the shuttle and both Voyagers.",
+        route: ["earth", "moon"],
+        random: false,
+        speed: 0.55,
+        bulge: 0.7,
+        span: 0.58,
+        clearance: 0.4,
+        angle: 0.6,
+        start: 0.45
+      });
+      addTraveler(buildVoyager("Voyager 1"), {
+        name: "Voyager 1",
+        fact: "Voyager 1 travels between Earth and the Moon. The real probe is smaller than a shuttle; this one is enlarged by the same factor as the other craft.",
+        route: ["earth", "moon"],
+        random: false,
+        speed: 0.7,
+        bulge: 0.28,
+        span: 0.1,
+        clearance: 0.12,
+        angle: 2.4,
+        start: 0.72
+      });
+      addTraveler(buildVoyager("Voyager 2"), {
+        name: "Voyager 2",
+        fact: "Voyager 2 loops from Earth to the Moon, on to Mars, and back again.",
+        route: ["earth", "moon", "mars"],
+        random: false,
+        speed: 1.15,
+        bulge: 0.45,
+        span: 0.1,
+        clearance: 0.12,
+        angle: 4.1,
+        start: 0.15
+      });
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.enablePan = false;
+      controls.minDistance = 12;
+      controls.maxDistance = 460;
+      controls.minPolarAngle = 0.12;
+      controls.maxPolarAngle = Math.PI / 2 + 0.35;
+      controls.target.set(0, 0, 0);
+      controls.touches.ONE = THREE.TOUCH.ROTATE;
+      controls.touches.TWO = THREE.TOUCH.DOLLY;
+
+      // Follow seat, in the planet's own frame: +X outward from the Sun,
+      // +Y along the orbit pole, +Z along the direction of travel. The pivot's
+      // local −Z is that travel direction, the same yaw that moves the planet.
+      const SEAT = new THREE.Vector3(0.85, 0.48, -0.25).normalize();
+      const followScratch = {
+        planet: new THREE.Vector3(),
+        radial: new THREE.Vector3(),
+        tangent: new THREE.Vector3(),
+        pole: new THREE.Vector3(),
+        offset: new THREE.Vector3(),
+        seat: new THREE.Vector3(),
+        basis: new THREE.Matrix4(),
+        inverse: new THREE.Matrix4(),
+        origin: new THREE.Vector3()
+      };
+      const storedOffset = new THREE.Vector3();
+      let followBody = null;
+      let followIntro = false;
+      let returning = false;
+      let overviewPos = new THREE.Vector3();
+
+      function nearDistance(data) {
+        let reach = data.size;
+        for (const moon of NAMED_MOONS[data.name] || []) reach = Math.max(reach, moon.radius + moon.size);
+        const span = SWARM[data.name];
+        if (span) reach = Math.max(reach, span[1]);
+        if (data.name === "Saturn") reach = Math.max(reach, 7.2);
+        return Math.max(data.size * 4.5, reach * 2.35);
+      }
+      function buildBasis(body) {
+        body.mesh.getWorldPosition(followScratch.planet);
+        followScratch.radial.copy(followScratch.planet);
+        if (followScratch.radial.lengthSq() < 1e-8) followScratch.radial.set(1, 0, 0);
+        followScratch.radial.normalize();
+        followScratch.tangent.set(0, 0, -1).transformDirection(body.pivot.matrixWorld);
+        followScratch.pole.crossVectors(followScratch.radial, followScratch.tangent);
+        if (followScratch.pole.lengthSq() < 1e-8) {
+          followScratch.pole.set(0, 1, 0);
+        } else {
+          followScratch.pole.normalize();
+        }
+        followScratch.tangent.crossVectors(followScratch.pole, followScratch.radial).normalize();
+        followScratch.basis.makeBasis(followScratch.radial, followScratch.pole, followScratch.tangent);
+      }
+      function seedStoredOffset() {
+        buildBasis(followBody);
+        followScratch.offset.copy(camera.position).sub(followScratch.planet);
+        followScratch.inverse.copy(followScratch.basis).invert();
+        storedOffset.copy(followScratch.offset).applyMatrix4(followScratch.inverse);
+        if (storedOffset.lengthSq() < 0.01) storedOffset.copy(SEAT);
+      }
+      function beginFollow(data) {
+        const body = bodies.find((item) => item.data === data);
+        if (!body) return;
+        if (followBody === body && !followIntro) return;
+        followBody = body;
+        returning = false;
+        followIntro = true;
+        controls.enableDamping = false;
+        controls.minDistance = Math.max(0.45, data.size * 1.4);
+        seedStoredOffset();
+      }
+      function releaseFollow() {
+        if (!followBody) return;
+        followBody = null;
+        followIntro = false;
+        returning = true;
+        controls.enableDamping = true;
+        controls.minDistance = 0.45;
+      }
+      function rideFollow(dt) {
+        buildBasis(followBody);
+        const dist = nearDistance(followBody.data);
+        if (followIntro) {
+          followScratch.seat.copy(SEAT).multiplyScalar(dist);
+          storedOffset.lerp(followScratch.seat, 1 - Math.exp(-dt * 3.4));
+          if (storedOffset.lengthSq() < 0.04) storedOffset.copy(followScratch.seat);
+          if (storedOffset.distanceTo(followScratch.seat) < dist * 0.03) followIntro = false;
+        }
+        followScratch.offset.copy(storedOffset).applyMatrix4(followScratch.basis);
+        camera.position.copy(followScratch.planet).add(followScratch.offset);
+        controls.target.copy(followScratch.planet);
+      }
+      function readbackOffset() {
+        buildBasis(followBody);
+        followScratch.offset.copy(camera.position).sub(followScratch.planet);
+        followScratch.inverse.copy(followScratch.basis).invert();
+        storedOffset.copy(followScratch.offset).applyMatrix4(followScratch.inverse);
+      }
+
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+      let downX = 0;
+      let downY = 0;
+
+      renderer.domElement.addEventListener("pointerdown", (event) => {
+        downX = event.clientX;
+        downY = event.clientY;
+      });
+      renderer.domElement.addEventListener("pointerup", (event) => {
+        if (Math.hypot(event.clientX - downX, event.clientY - downY) > 6) return;
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(pickables, false);
+        const hit = hits[0];
+        const info = hit && (hit.object.userData.moon || hit.object.userData.swarm || hit.object.userData.planet || hit.object.userData.craft);
+        if (info) {
+          showBody(info);
+          if (info.orbit != null && info.mesh) beginFollow(info);
+        } else {
+          hidePlanet();
+          releaseFollow();
+        }
+      });
+
+      document.getElementById("close").addEventListener("click", () => {
+        hidePlanet();
+        releaseFollow();
+      });
+
+      // Pull the camera back until a circle just outside Neptune projects
+      // inside the view. The same check is the only fit, so portrait and
+      // landscape cannot drift apart.
+      const fitPoint = new THREE.Vector3();
+      let lastAspect = -1;
+      function orbitEdge(distance, direction) {
+        camera.position.copy(controls.target).addScaledVector(direction, distance);
+        camera.lookAt(controls.target);
+        camera.updateMatrixWorld();
+        camera.updateProjectionMatrix();
+        let worst = 0;
+        for (let i = 0; i < 32; i += 1) {
+          const angle = (i / 32) * Math.PI * 2;
+          fitPoint.set(Math.cos(angle) * systemRadius, 0, -Math.sin(angle) * systemRadius);
+          fitPoint.project(camera);
+          worst = Math.max(worst, Math.abs(fitPoint.x), Math.abs(fitPoint.y));
+          const pluto = PLANETS[PLANETS.length - 1];
+          const flatZ = -pluto.orbit * Math.sin(angle);
+          fitPoint.set(pluto.orbit * Math.cos(angle), -flatZ * Math.sin(pluto.orbitTilt), flatZ * Math.cos(pluto.orbitTilt));
+          fitPoint.project(camera);
+          worst = Math.max(worst, Math.abs(fitPoint.x), Math.abs(fitPoint.y));
+        }
+        return worst;
+      }
+      function fitCamera(force) {
+        const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+        camera.aspect = aspect;
+        if (followBody || returning) {
+          camera.updateProjectionMatrix();
+          return;
+        }
+        const aspectChanged = Math.abs(aspect - lastAspect) >= 0.05;
+        if (!force && !aspectChanged) {
+          camera.updateProjectionMatrix();
+          return;
+        }
+        const direction = new THREE.Vector3(0, Math.sin(0.48), Math.cos(0.48));
+        if (!force) direction.copy(camera.position).sub(controls.target);
+        if (direction.lengthSq() < 1e-8) direction.set(0, Math.sin(0.48), Math.cos(0.48));
+        direction.normalize();
+        let distance = 60;
+        let worst = orbitEdge(distance, direction);
+        for (let step = 0; step < 14 && worst > 0.84; step += 1) {
+          distance *= Math.min(Math.max(worst / 0.80, 1.05), 1.55);
+          worst = orbitEdge(distance, direction);
+        }
+        for (let step = 0; step < 12 && worst < 0.76 && distance > 48; step += 1) {
+          const closer = distance * 0.96;
+          const next = orbitEdge(closer, direction);
+          if (next > 0.84) {
+            worst = orbitEdge(distance, direction);
+            break;
+          }
+          distance = closer;
+          worst = next;
+        }
+        controls.maxDistance = Math.max(480, distance * 1.6);
+        controls.update();
+        lastAspect = aspect;
+      }
+      fitCamera(true);
+      overviewPos = camera.position.clone();
+
+      window.addEventListener("resize", () => {
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        fitCamera(false);
+      });
+
+      const clock = new THREE.Clock();
+      function frame() {
+        const dt = Math.min(clock.getDelta(), 0.05);
+        for (const body of bodies) {
+          body.pivot.rotation.y += body.data.speed * dt;
+          body.mesh.rotation.y += body.data.spin * dt;
+          for (const moon of body.moonMotion) moon.pivot.rotation.y += moon.speed * dt;
+          if (body.swarm) {
+            for (const item of body.swarm.items) item.angle += item.speed * dt;
+            placeSwarm(body.swarm.mesh, body.swarm.items);
+          }
+        }
+        for (const craft of crafts) updateCraft(craft, dt);
+        if (followBody) rideFollow(dt);
+        else if (returning) {
+          const blend = 1 - Math.exp(-dt * 2.8);
+          controls.target.lerp(followScratch.origin, blend);
+          camera.position.lerp(overviewPos, blend);
+          if (controls.target.lengthSq() < 0.15 && camera.position.distanceTo(overviewPos) < 1.2) {
+            returning = false;
+            controls.minDistance = 12;
+            controls.enableDamping = true;
+            fitCamera(true);
+          }
+        }
+        controls.update();
+        if (followBody) readbackOffset();
+        renderer.render(scene, camera);
+        requestAnimationFrame(frame);
+      }
+      frame();
+
+      document.body.dataset.ready = "1";
+    }
+
+    const fallback = document.getElementById("fallback");
+    try {
+      main();
+    } catch (error) {
+      fallback.style.display = "flex";
+      fallback.textContent = "This view needs WebGL. " + error.message;
+    }
+  </script>
+</body>
+</html>

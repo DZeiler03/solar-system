@@ -1,0 +1,11 @@
+| World   | Known moons |
+| ------- | ----------- |
+| Mercury | 0           |
+| Venus   | 0           |
+| Earth   | 1           |
+| Mars    | 2           |
+| Jupiter | 115         |
+| Saturn  | 293         |
+| Uranus  | 29          |
+| Neptune | 16          |
+| Pluto   | 5           |
