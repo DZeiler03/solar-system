@@ -1,4 +1,4 @@
-# Solar System
+# ☀️ Solar System ⭐
 
 One page you can open in a browser and fly through.
 
