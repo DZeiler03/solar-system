@@ -16,4 +16,4 @@ Then go to http://127.0.0.1:8765/
 
 OR
 
-Double-click the start.sh (shell-script) It will automatically start the local server and open your browser at http://127.0.0.1:8765/ 🪐
+Double-click the start.sh (shell-script). [After confirming] It will automatically start the local server and open your browser at http://127.0.0.1:8765/ 🪐
